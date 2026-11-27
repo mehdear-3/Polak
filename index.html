@@ -680,6 +680,11 @@ function importBackup(file) {
       }
       if (!confirm("اطلاعات فعلی با این فایل جایگزین می‌شه. ادامه می‌دی؟")) return;
       state = data;
+      state.budgets = state.budgets || {};
+      state.customCategories = state.customCategories || { expense: [], income: [] };
+      state.transactions = state.transactions
+        .filter(t => t && t.kind && t.date)
+        .map(t => ({ ...t, amount: Number(t.amount) || 0, date: String(t.date).slice(0, 10) }));
       saveState();
       renderAll();
       msg.textContent = "";
@@ -986,7 +991,7 @@ function spentFor(cat) {
 
 function totalSpentMonth() {
   return state.transactions
-    .filter(t => t.kind === "expense" && t.date.startsWith(budgetYM))
+    .filter(t => t.kind === "expense" && String(t.date || "").startsWith(budgetYM))
     .reduce((s, t) => s + t.amount, 0);
 }
 
