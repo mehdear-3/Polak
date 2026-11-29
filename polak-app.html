@@ -472,6 +472,8 @@ button.flash { filter: brightness(1.1) saturate(1.35) hue-rotate(-12deg); }
 .swatch { width: 34px; height: 34px; padding: 0; border-radius: 50%; border: 3px solid transparent; }
 .swatch.sel { border-color: var(--text); transform: scale(1.12); }
 .backup-banner { border: 1px solid var(--accent); }
+#goalEmergencyBtn { margin-top: 8px; }
+#invUpdBtn { margin-top: 10px; }
 .file-btn { display: block; text-align: center; cursor: pointer; margin-top: 8px; }
 .summary-row { margin-bottom: 14px; }
 /* بودجه: سه دکمه‌ی افزودن در یک ردیف بالای صفحه */
@@ -648,6 +650,7 @@ button.flash { filter: brightness(1.1) saturate(1.35) hue-rotate(-12deg); }
     <div class="swatches" id="accColorGrid"></div>
     <div class="msg" id="accMsg"></div>
     <button class="primary-btn" id="saveAccBtn">ذخیره</button>
+    <button class="primary-btn" id="invUpdBtn" style="display:none">به‌روزرسانی ارزش فعلی</button>
     <button class="danger-btn" id="delAccBtn" style="display:none">حذف حساب</button>
     <button class="ghost-btn" id="cancelAccBtn">انصراف</button>
   </div>
@@ -662,7 +665,7 @@ button.flash { filter: brightness(1.1) saturate(1.35) hue-rotate(-12deg); }
     <label class="ghost-btn file-btn" for="importFile">انتخاب فایل پشتیبان</label>
     <input type="file" id="importFile" accept=".json,application/json" hidden>
     <div class="hint">با بازیابی، اطلاعات فعلی جایگزین می‌شه.</div>
-    <div class="hint" style="margin-top:14px">نسخه‌ی برنامه: ۹</div>
+    <div class="hint" style="margin-top:14px">نسخه‌ی برنامه: ۱۲</div>
     <div class="msg" id="backupMsg"></div>
     <button class="ghost-btn" id="closeBackupBtn">بستن</button>
   </div>
@@ -747,11 +750,24 @@ button.flash { filter: brightness(1.1) saturate(1.35) hue-rotate(-12deg); }
     <label>مبلغ هدف (تومان)</label>
     <input id="goalTarget" inputmode="numeric" placeholder="مثلاً ۵٬۰۰۰٬۰۰۰">
     <div class="hint">پول هدف از حساب‌هات کم نمی‌شه؛ فقط برای پیگیری ثبت می‌شه.</div>
+    <label>مهلت رسیدن (تعداد ماه از الان، اختیاری)</label>
+    <input id="goalMonths" inputmode="numeric" placeholder="مثلاً ۱۲">
+    <button class="ghost-btn" id="goalEmergencyBtn" type="button">پیشنهاد صندوق اضطراری (۳ ماه خرج)</button>
     <div class="msg" id="goalMsg"></div>
     <button class="primary-btn" id="goalSaveBtn">ذخیره</button>
     <button class="ghost-btn" id="goalDepBtn" style="display:none">واریز به این هدف</button>
     <button class="danger-btn" id="goalDelBtn" style="display:none">حذف هدف</button>
     <button class="ghost-btn" id="goalCancelBtn">انصراف</button>
+  </div>
+</div>
+
+<div class="overlay" id="inOverlay">
+  <div class="sheet">
+    <h2 id="inTitle">ورودی</h2>
+    <input id="inVal" maxlength="40" autocomplete="off">
+    <div class="msg" id="inMsg"></div>
+    <button class="primary-btn" id="inSave">ثبت</button>
+    <button class="ghost-btn" id="inCancel">انصراف</button>
   </div>
 </div>
 
@@ -776,7 +792,8 @@ const ACCOUNT_TYPES = {
   wallet:     { label: "کیف پول",     icon: "👛", kind: "asset" },
   savings:    { label: "پس‌انداز",    icon: "🐖", kind: "asset" },
   invest:     { label: "سرمایه‌گذاری", icon: "📈", kind: "asset" },
-  debt:       { label: "بدهی",        icon: "🧾", kind: "debt" }
+  debt:       { label: "بدهی",        icon: "🧾", kind: "debt" },
+  receivable: { label: "طلب از دیگران", icon: "🤝", kind: "asset" }
 };
 
 function emptyState() {
@@ -891,6 +908,11 @@ function renderAccountItem(acc) {
     <div class="acc-balance ${isDebt ? "debt-color" : ""}">${fa(Math.abs(bal))}</div>
   `;
   div.querySelector(".acc-name").textContent = acc.name;
+  if (acc.type === "invest" && acc.valueDate) {
+    const diff = accountBalance(acc) - (acc.prevValue != null ? acc.prevValue : accountBalance(acc));
+    div.querySelector(".acc-type").textContent = "به‌روز: " + fmtDate(acc.valueDate) +
+      (acc.prevValue != null ? " · " + (diff >= 0 ? "▲ " : "▼ ") + fa(Math.abs(diff)) : "");
+  }
   const icon = div.querySelector(".acc-icon");
   const col = /^#[0-9a-f]{6}$/i.test(acc.color || "") ? acc.color : (TYPE_COLORS[acc.type] || "#839a4f");
   icon.style.color = col;
@@ -927,11 +949,30 @@ function renderAccounts() {
     return;
   }
   // گروه‌بندی: دارایی‌ها و بدهی‌ها
-  const assets = state.accounts.filter(a => (ACCOUNT_TYPES[a.type]?.kind || "asset") === "asset");
+  const assets = state.accounts.filter(a => (ACCOUNT_TYPES[a.type]?.kind || "asset") === "asset" && a.type !== "receivable");
+  const recv = state.accounts.filter(a => a.type === "receivable");
   const debts = state.accounts.filter(a => ACCOUNT_TYPES[a.type]?.kind === "debt");
+  const invs = state.accounts.filter(a => a.type === "invest" && accountBalance(a) > 0);
+  if (invs.length) {
+    const ic = document.createElement("div");
+    ic.className = "card";
+    ic.style.marginBottom = "14px";
+    const it = document.createElement("div");
+    it.className = "section-title";
+    it.style.margin = "0 0 10px";
+    it.textContent = "تخصیص سرمایه‌گذاری";
+    ic.appendChild(it);
+    const entries = invs.map(a => [a.name, accountBalance(a)]).sort((x, y) => y[1] - x[1]);
+    ic.appendChild(buildDonut(entries, "کل سرمایه"));
+    box.appendChild(ic);
+  }
   if (assets.length) {
     box.insertAdjacentHTML("beforeend", `<div class="section-title">دارایی‌ها</div>`);
     assets.forEach(a => box.appendChild(renderAccountItem(a)));
+  }
+  if (recv.length) {
+    box.insertAdjacentHTML("beforeend", `<div class="section-title">طلب‌ها</div>`);
+    recv.forEach(a => box.appendChild(renderAccountItem(a)));
   }
   if (debts.length) {
     box.insertAdjacentHTML("beforeend", `<div class="section-title">بدهی‌ها</div>`);
@@ -984,6 +1025,7 @@ function openAccountForm(id = null) {
   document.getElementById("accName").value = acc ? acc.name : "";
   document.getElementById("accType").value = acc ? acc.type : "bank";
   document.getElementById("accOpening").value = acc ? fa(acc.opening) : "";
+  document.getElementById("invUpdBtn").style.display = acc && acc.type === "invest" ? "block" : "none";
   accEmoji = acc && acc.emoji ? acc.emoji : null;
   accColor = acc && acc.color ? acc.color : null;
   document.getElementById("accInstallment").value = acc && acc.installment ? fa(acc.installment) : "";
@@ -1519,7 +1561,11 @@ function saveBudget() {
 }
 
 function addCustomCategory() {
-  const name = (prompt("نام دسته‌ی جدید برای هزینه:") || "").trim().slice(0, 30);
+  askText("نام دسته‌ی جدید برای هزینه", "مثلاً قبض گاز", raw => saveCustomCategory(raw));
+}
+
+function saveCustomCategory(raw) {
+  const name = String(raw || "").trim().slice(0, 30);
   if (!name) return;
   if (getCategories("expense").includes(name)) {
     showToast("این دسته قبلاً وجود داره");
@@ -1691,6 +1737,7 @@ const ICON_SVG = {
   wallet:   SVG_OPEN + '<path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H18a2 2 0 0 1 2 2v2"/><rect x="3" y="8" width="18" height="11" rx="3"/><circle cx="16.5" cy="13.5" r="1.2" fill="currentColor"/></svg>',
   savings:  SVG_OPEN + '<path d="M19 11.5a7 7 0 1 0-13.2 3.3L4 17v2h3.5l1-1h2l1 1H16v-2.5a7 7 0 0 0 3-6z"/><circle cx="15" cy="10.5" r="0.8" fill="currentColor"/></svg>',
   invest:   SVG_OPEN + '<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>',
+  receivable: SVG_OPEN + '<path d="M3 12l4-4 4 4M7 8v9"/><path d="M14 12h7M14 16h7"/></svg>',
   debt:     SVG_OPEN + '<path d="M7 3h10v18l-2.5-1.7L12 21l-2.5-1.7L7 21z"/><path d="M10 8h4M10 12h4"/></svg>'
 };
 
@@ -1801,7 +1848,7 @@ function payDebt(debtId) {
 // ============================================================
 const DONUT_COLORS = ["#839a4f", "#c9a24a", "#c0766b", "#6f9c9a", "#9b86b3", "#d98f5b", "#7f9bc2", "#b5a27a"];
 
-function buildDonut(entries) {
+function buildDonut(entries, donutLabel) {
   const NS = "http://www.w3.org/2000/svg";
   const R = 70;
   const C = 2 * Math.PI * R;
@@ -1848,7 +1895,7 @@ function buildDonut(entries) {
   label.setAttribute("y", "94");
   label.setAttribute("text-anchor", "middle");
   label.setAttribute("class", "donut-center-label");
-  label.textContent = "کل هزینه";
+  label.textContent = donutLabel || "کل هزینه";
   svg.appendChild(label);
 
   const value = document.createElementNS(NS, "text");
@@ -2082,6 +2129,15 @@ function renderGoals() {
       ok.textContent = "به هدفت رسیدی 🎉";
       row.appendChild(ok);
     }
+    if (g.deadline && pct < 100) {
+      const rem = Math.max(0, g.target - saved);
+      const m = Math.max(1, monthsLeft(g.deadline));
+      const plan = document.createElement("div");
+      plan.className = "tx-sub";
+      plan.style.marginTop = "8px";
+      plan.textContent = "برای رسیدن تا " + fmtDate(g.deadline) + " ماهی حدود " + fmtToman(Math.ceil(rem / m)) + " واریز کن";
+      row.appendChild(plan);
+    }
     row.addEventListener("click", () => openGoalForm(g.id));
     box.appendChild(row);
   });
@@ -2093,6 +2149,7 @@ function openGoalForm(id = null) {
   document.getElementById("goalTitle").textContent = g ? "هدف پس‌انداز" : "هدف جدید";
   document.getElementById("goalName").value = g ? g.name : "";
   document.getElementById("goalTarget").value = g ? fa(g.target) : "";
+  document.getElementById("goalMonths").value = g && g.deadline ? fa(monthsLeft(g.deadline)) : "";
   document.getElementById("goalDepBtn").style.display = g ? "block" : "none";
   document.getElementById("goalDelBtn").style.display = g ? "block" : "none";
   document.getElementById("goalMsg").textContent = "";
@@ -2108,13 +2165,15 @@ function saveGoal() {
   const msg = document.getElementById("goalMsg");
   const name = document.getElementById("goalName").value.trim();
   const target = parseAmount(document.getElementById("goalTarget").value);
+  const mths = Math.round(Math.abs(parseAmount(document.getElementById("goalMonths").value)) || 0);
+  const deadline = mths > 0 ? addMonthsISO(mths) : null;
   if (!name) { msg.textContent = "نام هدف رو وارد کن."; return; }
   if (isNaN(target) || target <= 0) { msg.textContent = "مبلغ هدف معتبر نیست."; return; }
   state.goals = state.goals || [];
   if (editingGoalId) {
-    Object.assign(state.goals.find(g => g.id === editingGoalId), { name, target });
+    Object.assign(state.goals.find(g => g.id === editingGoalId), { name, target, deadline });
   } else {
-    state.goals.push({ id: newId(), name, target, saved: 0 });
+    state.goals.push({ id: newId(), name, target, saved: 0, deadline });
   }
   saveState();
   closeGoalForm();
@@ -2125,8 +2184,14 @@ function saveGoal() {
 function depositGoal() {
   const g = (state.goals || []).find(x => x.id === editingGoalId);
   if (!g) return;
-  const v = parseAmount(prompt("مبلغ واریز به «" + g.name + "» (تومان):"));
-  if (isNaN(v) || v <= 0) return;
+  askText("مبلغ واریز به «" + g.name + "» (تومان)", "مثلاً ۵۰۰٬۰۰۰", raw => {
+    const v = parseAmount(raw);
+    if (isNaN(v) || v <= 0) { showToast("مبلغ معتبر نیست"); return; }
+    applyDeposit(g, v);
+  }, true);
+}
+
+function applyDeposit(g, v) {
   g.saved = (g.saved || 0) + v;
   saveState();
   closeGoalForm();
@@ -2796,7 +2861,7 @@ function buildDateSelects() {
 
 const TYPE_COLORS = {
   bank: "#5f8fbf", cash: "#78a05a", wallet: "#d9944f",
-  savings: "#d9829b", invest: "#8a6fc0", debt: "#c0605f"
+  savings: "#d9829b", invest: "#8a6fc0", debt: "#c0605f", receivable: "#4f9a8a"
 };
 const ACC_EMOJIS = ["🏦", "💳", "💵", "👛", "🐷", "📈", "🧾", "🏠", "🚗", "🎓", "💎", "💰",
                     "🛒", "✈️", "📱", "🎁", "⭐", "💼", "🏥", "🍽️", "🎯", "🌱", "☕"];
@@ -3013,6 +3078,88 @@ document.getElementById("txNote").addEventListener("input", e => {
   m.style.color = "var(--accent)";
   m.textContent = "دسته‌ی پیشنهادی از توضیح قبلی: " + hit.category;
 });
+
+// ============================================================
+// پس‌انداز و سرمایه‌گذاری: مهلت، پیشنهاد صندوق اضطراری، ارزش فعلی
+// ============================================================
+function addMonthsISO(n) {
+  const d = new Date();
+  d.setHours(12, 0, 0, 0);
+  d.setMonth(d.getMonth() + n);
+  return isoOf(d);
+}
+
+function monthsLeft(deadlineISO) {
+  const now = new Date();
+  now.setHours(12, 0, 0, 0);
+  const end = new Date(deadlineISO + "T12:00:00");
+  const days = Math.round((end - now) / 86400000);
+  return Math.max(0, Math.ceil(days / 30.44));
+}
+
+function avgMonthlyExpense(n = 3) {
+  const cur = todayYM();
+  let sum = 0;
+  for (let i = 1; i <= n; i++) sum += monthTotals(shiftYM(cur, -i)).exp;
+  return Math.round(sum / n);
+}
+
+document.getElementById("goalEmergencyBtn").addEventListener("click", () => {
+  const avg = avgMonthlyExpense(3);
+  const sug = avg * 3;
+  if (sug <= 0) { document.getElementById("goalMsg").textContent = "هنوز خرج ماه‌های قبل ثبت نشده که پیشنهاد بدم."; return; }
+  document.getElementById("goalTarget").value = fa(sug);
+  if (!document.getElementById("goalName").value.trim()) document.getElementById("goalName").value = "صندوق اضطراری";
+  document.getElementById("goalMsg").textContent = "پیشنهاد: " + fmtToman(sug) + " (۳ برابر میانگین خرج ۳ ماه قبل)";
+  document.getElementById("goalMsg").style.color = "var(--accent)";
+});
+
+document.getElementById("invUpdBtn").addEventListener("click", () => {
+  const acc = state.accounts.find(a => a.id === editingId);
+  const msg = document.getElementById("accMsg");
+  if (!acc) return;
+  const val = parseAmount(document.getElementById("accOpening").value);
+  if (isNaN(val) || val < 0) { msg.textContent = "ارزش فعلی رو درست وارد کن (در فیلد موجودی)."; return; }
+  const cur = accountBalance(acc);
+  const net = cur - acc.opening;
+  acc.prevValue = cur;
+  acc.opening = val - net;
+  acc.valueDate = todayISO();
+  saveState();
+  closeAccountForm();
+  renderAll();
+  showToast("ارزش فعلی به‌روز شد ✅");
+});
+
+// ============================================================
+// پنجره‌ی ورودی داخلی پولک (به‌جای prompt که توی APK کار نمی‌کنه)
+// ============================================================
+let _inCb = null;
+function askText(title, placeholder, cb, numeric) {
+  document.getElementById("inTitle").textContent = title;
+  const inp = document.getElementById("inVal");
+  inp.value = "";
+  inp.placeholder = placeholder || "";
+  inp.inputMode = numeric ? "numeric" : "text";
+  document.getElementById("inMsg").textContent = "";
+  _inCb = cb;
+  document.getElementById("inOverlay").classList.add("show");
+  setTimeout(() => inp.focus(), 250);
+}
+function closeIn() {
+  document.getElementById("inOverlay").classList.remove("show");
+  _inCb = null;
+}
+document.getElementById("inSave").addEventListener("click", () => {
+  const cb = _inCb;
+  const v = document.getElementById("inVal").value;
+  closeIn();
+  if (cb) cb(v);
+});
+document.getElementById("inCancel").addEventListener("click", closeIn);
+document.getElementById("inOverlay").addEventListener("click", e => { if (e.target.id === "inOverlay") closeIn(); });
+document.getElementById("inVal").addEventListener("keydown", e => { if (e.key === "Enter") document.getElementById("inSave").click(); });
+bindAmountInput("inVal");
 
 document.querySelectorAll(".nav-item").forEach(btn => {
   btn.addEventListener("click", () => showScreen(btn.dataset.go));
