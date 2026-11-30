@@ -557,6 +557,7 @@ button.flash { filter: brightness(1.1) saturate(1.35) hue-rotate(-12deg); }
     </div>
     <div class="section-title">دسته‌ها (روی هر کدوم بزن تا سقف بذاری)</div>
     <div id="budgetList"></div>
+    <div id="ruleBox"></div>
     <div id="goalsBox"></div>
     <button class="primary-btn" id="addGoalBtn" style="margin-top:0">+ هدف پس‌انداز</button>
     <div id="recBox"></div>
@@ -587,6 +588,7 @@ button.flash { filter: brightness(1.1) saturate(1.35) hue-rotate(-12deg); }
     <div class="section-title">هزینه به تفکیک دسته</div>
     <div class="card" id="repCats"></div>
     <div class="card" id="repCal"></div>
+    <button class="primary-btn" id="printBtn">ساخت گزارش چاپی</button>
     <div id="repInsights"></div>
     <div class="section-title">مقایسه‌ی ۶ ماه اخیر</div>
     <div class="card">
@@ -650,7 +652,8 @@ button.flash { filter: brightness(1.1) saturate(1.35) hue-rotate(-12deg); }
     <div class="swatches" id="accColorGrid"></div>
     <div class="msg" id="accMsg"></div>
     <button class="primary-btn" id="saveAccBtn">ذخیره</button>
-    <button class="primary-btn" id="invUpdBtn" style="display:none">به‌روزرسانی ارزش فعلی</button>
+    <button class="ghost-btn" id="accHistBtn" style="display:none">تاریخچه‌ی این حساب</button>
+  <button class="primary-btn" id="invUpdBtn" style="display:none">به‌روزرسانی ارزش فعلی</button>
     <button class="danger-btn" id="delAccBtn" style="display:none">حذف حساب</button>
     <button class="ghost-btn" id="cancelAccBtn">انصراف</button>
   </div>
@@ -665,7 +668,7 @@ button.flash { filter: brightness(1.1) saturate(1.35) hue-rotate(-12deg); }
     <label class="ghost-btn file-btn" for="importFile">انتخاب فایل پشتیبان</label>
     <input type="file" id="importFile" accept=".json,application/json" hidden>
     <div class="hint">با بازیابی، اطلاعات فعلی جایگزین می‌شه.</div>
-    <div class="hint" style="margin-top:14px">نسخه‌ی برنامه: ۱۲</div>
+    <div class="hint" style="margin-top:14px">نسخه‌ی برنامه: ۱۳</div>
     <div class="msg" id="backupMsg"></div>
     <button class="ghost-btn" id="closeBackupBtn">بستن</button>
   </div>
@@ -768,6 +771,24 @@ button.flash { filter: brightness(1.1) saturate(1.35) hue-rotate(-12deg); }
     <div class="msg" id="inMsg"></div>
     <button class="primary-btn" id="inSave">ثبت</button>
     <button class="ghost-btn" id="inCancel">انصراف</button>
+  </div>
+</div>
+
+<div class="overlay" id="histOverlay">
+  <div class="sheet">
+    <h2 id="histTitle">تاریخچه</h2>
+    <div id="histList"></div>
+    <button class="ghost-btn" id="histClose">بستن</button>
+  </div>
+</div>
+
+<div class="overlay" id="printOverlay">
+  <div class="sheet">
+    <h2>گزارش چاپی</h2>
+    <div class="hint">اندازه‌ی برگه رو انتخاب کن. فایل ساخته میشه؛ بازش کن و از منوی Chrome چاپ بگیر.</div>
+    <button class="primary-btn" id="printA4">برگه‌ی A4</button>
+    <button class="primary-btn" id="printA5">برگه‌ی A5</button>
+    <button class="ghost-btn" id="printCancel">انصراف</button>
   </div>
 </div>
 
@@ -1026,6 +1047,7 @@ function openAccountForm(id = null) {
   document.getElementById("accType").value = acc ? acc.type : "bank";
   document.getElementById("accOpening").value = acc ? fa(acc.opening) : "";
   document.getElementById("invUpdBtn").style.display = acc && acc.type === "invest" ? "block" : "none";
+  document.getElementById("accHistBtn").style.display = acc ? "block" : "none";
   accEmoji = acc && acc.emoji ? acc.emoji : null;
   accColor = acc && acc.color ? acc.color : null;
   document.getElementById("accInstallment").value = acc && acc.installment ? fa(acc.installment) : "";
@@ -1526,6 +1548,7 @@ function renderBudget() {
   const box = document.getElementById("budgetList");
   box.innerHTML = "";
   cats.forEach(c => box.appendChild(renderBudgetRow(c)));
+  renderRule();
 }
 
 function openBudgetForm(cat) {
@@ -3160,6 +3183,262 @@ document.getElementById("inCancel").addEventListener("click", closeIn);
 document.getElementById("inOverlay").addEventListener("click", e => { if (e.target.id === "inOverlay") closeIn(); });
 document.getElementById("inVal").addEventListener("keydown", e => { if (e.key === "Enter") document.getElementById("inSave").click(); });
 bindAmountInput("inVal");
+
+// ============================================================
+// قانون ۵۰/۳۰/۲۰
+// ============================================================
+const ESSENTIAL_CATS = ["خوراک", "اجاره", "قبوض", "حمل‌ونقل", "سلامت"];
+
+function ruleNumbers(ym) {
+  const { inc } = monthTotals(ym);
+  let ess = 0, wants = 0, save = 0;
+  state.transactions.forEach(t => {
+    if (jalaliYM(t.date) !== ym) return;
+    if (t.kind === "expense") {
+      if (ESSENTIAL_CATS.includes(t.category)) ess += t.amount; else wants += t.amount;
+    }
+    if (t.kind === "transfer" && t.toAccountId) {
+      const to = state.accounts.find(a => a.id === t.toAccountId);
+      if (to && (to.type === "savings" || to.type === "invest" || ACCOUNT_TYPES[to.type]?.kind === "debt")) save += t.amount;
+    }
+  });
+  return { inc, ess, wants, save };
+}
+
+function renderRule() {
+  const box = document.getElementById("ruleBox");
+  if (!box) return;
+  box.innerHTML = "";
+  const n = ruleNumbers(budgetYM);
+  const card = document.createElement("div");
+  card.className = "card";
+  const t = document.createElement("div");
+  t.className = "tx-title";
+  t.textContent = "قانون ۵۰ / ۳۰ / ۲۰";
+  card.appendChild(t);
+  if (n.inc <= 0) {
+    const e = document.createElement("div");
+    e.className = "tx-sub";
+    e.style.marginTop = "8px";
+    e.textContent = "برای این ماه درآمدی ثبت نشده. بعد از ثبت درآمد، تقسیم‌بندی‌ت اینجا میاد.";
+    card.appendChild(e);
+    box.appendChild(card);
+    return;
+  }
+  [["ضروری‌ها", n.ess, 50, false], ["خواسته‌ها", n.wants, 30, false], ["پس‌انداز و بدهی", n.save, 20, true]].forEach(([label, val, goal, isSave]) => {
+    const pct = Math.round((val / n.inc) * 100);
+    const over = isSave ? pct < goal : pct > goal;
+    const row = document.createElement("div");
+    row.style.marginTop = "12px";
+    const head = document.createElement("div");
+    head.className = "budget-head";
+    const a = document.createElement("span");
+    a.className = "tx-title";
+    a.textContent = label;
+    const b = document.createElement("span");
+    b.className = "tx-sub";
+    b.textContent = fa(pct) + "٪ (هدف " + fa(goal) + "٪)";
+    head.appendChild(a);
+    head.appendChild(b);
+    const bar = document.createElement("div");
+    bar.className = "bar";
+    const fill = document.createElement("div");
+    fill.className = "fill";
+    fill.style.width = Math.min(100, pct) + "%";
+    fill.style.background = over ? "#d9a441" : "var(--accent)";
+    bar.appendChild(fill);
+    row.appendChild(head);
+    row.appendChild(bar);
+    card.appendChild(row);
+  });
+  box.appendChild(card);
+}
+
+// ============================================================
+// تاریخچه‌ی حساب: لیست تراکنش‌ها با مانده‌ی بعد از هر کدوم
+// ============================================================
+function deltaOf(t, acc) {
+  const isDebt = ACCOUNT_TYPES[acc.type]?.kind === "debt";
+  if (t.kind === "transfer") {
+    let d = 0;
+    if (t.accountId === acc.id) d -= t.amount;
+    if (t.toAccountId === acc.id) d += t.amount;
+    return isDebt ? -d : d;
+  }
+  if (t.accountId !== acc.id || isDebt) return 0;
+  if (t.kind === "income") return t.amount;
+  if (t.kind === "expense") return -t.amount;
+  return 0;
+}
+
+function accountHistory(acc) {
+  const list = state.transactions
+    .filter(t => t.accountId === acc.id || t.toAccountId === acc.id)
+    .sort((a, b) => (a.date > b.date ? 1 : a.date < b.date ? -1 : (a.createdAt || 0) - (b.createdAt || 0)));
+  let running = acc.opening;
+  return list.map(t => {
+    const d = deltaOf(t, acc);
+    running += d;
+    return { t, d, bal: running };
+  });
+}
+
+function openHistory(id) {
+  const acc = state.accounts.find(a => a.id === id);
+  if (!acc) return;
+  document.getElementById("histTitle").textContent = "تاریخچه‌ی " + acc.name;
+  const box = document.getElementById("histList");
+  box.innerHTML = "";
+  const rows = accountHistory(acc).reverse();
+  if (rows.length === 0) {
+    const e = document.createElement("div");
+    e.className = "card empty";
+    e.textContent = "هنوز تراکنشی برای این حساب ثبت نشده.";
+    box.appendChild(e);
+  }
+  rows.forEach(r => {
+    const row = document.createElement("div");
+    row.className = "tx-item";
+    const left = document.createElement("div");
+    const t1 = document.createElement("div");
+    t1.className = "tx-title";
+    const t2 = document.createElement("div");
+    t2.className = "tx-sub";
+    t1.textContent = r.t.kind === "transfer"
+      ? (r.t.accountId === acc.id ? "انتقال به " + accName(r.t.toAccountId) : "انتقال از " + accName(r.t.accountId))
+      : (r.t.category || "");
+    t2.textContent = fmtDate(r.t.date) + (r.t.note ? " · " + r.t.note : "");
+    left.appendChild(t1);
+    left.appendChild(t2);
+    const right = document.createElement("div");
+    right.style.textAlign = "left";
+    const amt = document.createElement("div");
+    amt.className = "tx-amount " + (r.d > 0 ? "money-in" : r.d < 0 ? "money-out" : "money-move");
+    amt.textContent = (r.d > 0 ? "+" : r.d < 0 ? "−" : "") + fa(Math.abs(r.d));
+    const bal = document.createElement("div");
+    bal.className = "tx-sub";
+    bal.textContent = "مانده: " + fa(r.bal);
+    right.appendChild(amt);
+    right.appendChild(bal);
+    row.appendChild(left);
+    row.appendChild(right);
+    row.addEventListener("click", () => { document.getElementById("histOverlay").classList.remove("show"); openTxForm(r.t.id); });
+    box.appendChild(row);
+  });
+  const op = document.createElement("div");
+  op.className = "tx-sub";
+  op.style.textAlign = "center";
+  op.style.marginTop = "12px";
+  op.textContent = "موجودی اولیه: " + fa(acc.opening);
+  box.appendChild(op);
+  document.getElementById("histOverlay").classList.add("show");
+}
+
+document.getElementById("accHistBtn").addEventListener("click", () => { if (editingId) openHistory(editingId); });
+document.getElementById("histClose").addEventListener("click", () => document.getElementById("histOverlay").classList.remove("show"));
+document.getElementById("histOverlay").addEventListener("click", e => { if (e.target.id === "histOverlay") e.target.classList.remove("show"); });
+
+// ============================================================
+// گزارش چاپی A4 و A5 با رنگ سازمانی پولک و واترمارک کمرنگ
+// ============================================================
+function leafWatermark() {
+  const svg = "<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240' viewBox='0 0 240 240'><g fill='rgb(131,154,79)' fill-opacity='.06'><path d='M40 60c0-22 16-38 38-38 0 22-16 38-38 38z'/><path d='M40 60 70 30' stroke='rgb(131,154,79)' stroke-opacity='.06' stroke-width='2'/><circle cx='168' cy='150' r='22'/></g></svg>";
+  return "data:image/svg+xml," + encodeURIComponent(svg);
+}
+
+function reportHTML(size) {
+  const ym = reportYM;
+  const { inc, exp } = monthTotals(ym);
+  const net = inc - exp;
+  const byCat = {};
+  state.transactions.forEach(t => {
+    if (t.kind === "expense" && jalaliYM(t.date) === ym) byCat[t.category || "سایر"] = (byCat[t.category || "سایر"] || 0) + t.amount;
+  });
+  const catRows = Object.entries(byCat).sort((a, b) => b[1] - a[1])
+    .map(([n, v]) => `<tr><td>${n}</td><td>${fa(v)}</td><td>${exp ? faDigits(Math.round(v / exp * 100)) + "٪" : "۰٪"}</td></tr>`).join("");
+  const accRows = state.accounts.map(a => {
+    const info = ACCOUNT_TYPES[a.type] || ACCOUNT_TYPES.bank;
+    const bal = accountBalance(a);
+    return `<tr><td>${a.name}</td><td>${info.label}</td><td>${fa(bal)}</td></tr>`;
+  }).join("");
+  const t = totals();
+  const n = ruleNumbers(ym);
+  const rulePct = v => (n.inc ? faDigits(Math.round(v / n.inc * 100)) + "٪" : "—");
+  const dimension = size === "A5" ? "148mm 210mm" : "210mm 297mm";
+  return `<!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="utf-8">
+<title>گزارش ${reportYM} — پولک</title>
+<style>
+  @page { size: ${dimension}; margin: 12mm; }
+  * { box-sizing: border-box; }
+  body { font-family: Vazirmatn, Tahoma, sans-serif; color: #1f2a1a; margin: 0; background-color: #fff;
+         background-image: url("${leafWatermark()}"); background-size: 240px 240px; background-repeat: repeat; }
+  .head { background: #839a4f; color: #fff; padding: 14px 18px; border-radius: 12px; display: flex; justify-content: space-between; align-items: center; }
+  .head h1 { font-size: 22px; margin: 0; font-weight: 900; }
+  .head small { font-size: 12px; opacity: .95; }
+  h2 { font-size: 15px; margin: 16px 0 8px; color: #4f6a2a; border-bottom: 2px solid #839a4f; padding-bottom: 4px; font-weight: 800; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .box { border: 1.5px solid #839a4f; border-radius: 10px; padding: 8px 10px; }
+  .box .l { font-size: 11px; color: #4f6a2a; }
+  .box .v { font-size: 15px; font-weight: 900; margin-top: 4px; direction: ltr; text-align: right; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th { background: #e2e9c9; color: #2f3d1a; text-align: right; padding: 6px; border: 1px solid #839a4f; font-weight: 800; }
+  td { padding: 6px; border: 1px solid #b9c79a; }
+  tr:nth-child(even) td { background: #f5f8ec; }
+  .foot { margin-top: 14px; font-size: 10px; color: #55644a; text-align: center; border-top: 1px dashed #839a4f; padding-top: 6px; }
+  @media print { .head { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+</style></head><body>
+<div class="head"><div><h1>پولک</h1><small>گزارش ماه ${fmtMonth(ym)}</small></div><div><small>تاریخ گزارش: ${fmtDate(todayISO())}</small></div></div>
+
+<h2>خلاصه‌ی ماه</h2>
+<div class="grid">
+  <div class="box"><div class="l">درآمد</div><div class="v">${fmtToman(inc)}</div></div>
+  <div class="box"><div class="l">هزینه</div><div class="v">${fmtToman(exp)}</div></div>
+  <div class="box"><div class="l">تراز (درآمد − هزینه)</div><div class="v"><span dir="ltr">${net >= 0 ? "+" : "−"}${fa(Math.abs(net))}</span> تومان</div></div>
+</div>
+
+<h2>قانون ۵۰ / ۳۰ / ۲۰</h2>
+<table><tr><th>بخش</th><th>مبلغ</th><th>سهم از درآمد</th><th>هدف</th></tr>
+<tr><td>ضروری‌ها</td><td>${fa(n.ess)}</td><td>${rulePct(n.ess)}</td><td>۵۰٪</td></tr>
+<tr><td>خواسته‌ها</td><td>${fa(n.wants)}</td><td>${rulePct(n.wants)}</td><td>۳۰٪</td></tr>
+<tr><td>پس‌انداز و بدهی</td><td>${fa(n.save)}</td><td>${rulePct(n.save)}</td><td>۲۰٪</td></tr></table>
+
+<h2>هزینه به تفکیک دسته</h2>
+<table><tr><th>دسته</th><th>مبلغ</th><th>درصد</th></tr>${catRows || '<tr><td colspan="3">هزینه‌ای ثبت نشده</td></tr>'}</table>
+
+<h2>وضعیت حساب‌ها (مانده‌ی فعلی)</h2>
+<table><tr><th>حساب</th><th>نوع</th><th>مانده</th></tr>${accRows || '<tr><td colspan="3">حسابی ثبت نشده</td></tr>'}</table>
+
+<h2>جمع کل</h2>
+<div class="grid">
+  <div class="box"><div class="l">جمع دارایی</div><div class="v">${fmtToman(t.assets)}</div></div>
+  <div class="box"><div class="l">جمع بدهی</div><div class="v">${fmtToman(t.debts)}</div></div>
+  <div class="box"><div class="l">خالص دارایی</div><div class="v">${fmtToman(t.net)}</div></div>
+</div>
+
+<div class="foot">ساخته‌شده با پولک · برای چاپ سیاه‌وسفید هم خوانا طراحی شده</div>
+</body></html>`;
+}
+
+function downloadReport(size) {
+  const html = reportHTML(size);
+  const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "polak-report-" + reportYM + "-" + size + ".html";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  document.getElementById("printOverlay").classList.remove("show");
+  showToast("گزارش ساخته شد ✅");
+}
+
+document.getElementById("printBtn").addEventListener("click", () => document.getElementById("printOverlay").classList.add("show"));
+document.getElementById("printA4").addEventListener("click", () => downloadReport("A4"));
+document.getElementById("printA5").addEventListener("click", () => downloadReport("A5"));
+document.getElementById("printCancel").addEventListener("click", () => document.getElementById("printOverlay").classList.remove("show"));
+document.getElementById("printOverlay").addEventListener("click", e => { if (e.target.id === "printOverlay") e.target.classList.remove("show"); });
 
 document.querySelectorAll(".nav-item").forEach(btn => {
   btn.addEventListener("click", () => showScreen(btn.dataset.go));
