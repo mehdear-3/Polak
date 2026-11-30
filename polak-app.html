@@ -446,7 +446,7 @@ button { transition: transform .18s var(--ease), background-color .3s ease, colo
 .screen.active { animation: slideIn .34s var(--ease) backwards; }
 .screen.active > * { animation: rise .42s var(--ease) backwards; }
 @keyframes rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
-.fill { transform-origin: right center; animation: growX .8s var(--ease) backwards; }
+.fill { transform-origin: right center; animation: growX 1.1s cubic-bezier(.33, 1, .68, 1) backwards; transition: background-color .7s ease, width .8s cubic-bezier(.33, 1, .68, 1); }
 @keyframes growX { from { transform: scaleX(0); } }
 
 /* لمس دکمه: برق کوتاه با کمی تغییر رنگ */
@@ -588,7 +588,6 @@ button.flash { filter: brightness(1.1) saturate(1.35) hue-rotate(-12deg); }
     <div class="section-title">هزینه به تفکیک دسته</div>
     <div class="card" id="repCats"></div>
     <div class="card" id="repCal"></div>
-    <button class="primary-btn" id="printBtn">ساخت گزارش چاپی</button>
     <div id="repInsights"></div>
     <div class="section-title">مقایسه‌ی ۶ ماه اخیر</div>
     <div class="card">
@@ -668,7 +667,12 @@ button.flash { filter: brightness(1.1) saturate(1.35) hue-rotate(-12deg); }
     <label class="ghost-btn file-btn" for="importFile">انتخاب فایل پشتیبان</label>
     <input type="file" id="importFile" accept=".json,application/json" hidden>
     <div class="hint">با بازیابی، اطلاعات فعلی جایگزین می‌شه.</div>
-    <div class="hint" style="margin-top:14px">نسخه‌ی برنامه: ۱۳</div>
+    <div class="hint" style="margin-top:14px">نسخه‌ی برنامه: ۱۵</div>
+    <label>خروجی گزارش ماه جاری</label>
+    <button class="primary-btn" id="exPdfA4">PDF — برگه‌ی A4</button>
+    <button class="ghost-btn" id="exPdfA5">PDF — برگه‌ی A5</button>
+    <button class="ghost-btn" id="exPng">تصویر PNG (برای ذخیره یا فرستادن)</button>
+    <button class="ghost-btn" id="exHtml">فایل HTML (قابل چاپ)</button>
     <div class="msg" id="backupMsg"></div>
     <button class="ghost-btn" id="closeBackupBtn">بستن</button>
   </div>
@@ -1542,8 +1546,8 @@ function renderBudget() {
   const cats = getCategories("expense");
   let totalCap = 0;
   cats.forEach(c => { totalCap += state.budgets[c] || 0; });
-  document.getElementById("budgetTotalCap").textContent = fa(totalCap) + " تومان";
-  document.getElementById("budgetTotalSpent").textContent = fa(totalSpentMonth()) + " تومان";
+  countNum(document.getElementById("budgetTotalCap"), totalCap, v => fa(v) + " تومان");
+  countNum(document.getElementById("budgetTotalSpent"), totalSpentMonth(), v => fa(v) + " تومان");
 
   const box = document.getElementById("budgetList");
   box.innerHTML = "";
@@ -3434,11 +3438,106 @@ function downloadReport(size) {
   showToast("گزارش ساخته شد ✅");
 }
 
-document.getElementById("printBtn").addEventListener("click", () => document.getElementById("printOverlay").classList.add("show"));
 document.getElementById("printA4").addEventListener("click", () => downloadReport("A4"));
 document.getElementById("printA5").addEventListener("click", () => downloadReport("A5"));
 document.getElementById("printCancel").addEventListener("click", () => document.getElementById("printOverlay").classList.remove("show"));
 document.getElementById("printOverlay").addEventListener("click", e => { if (e.target.id === "printOverlay") e.target.classList.remove("show"); });
+
+// ============================================================
+// خروجی گزارش از تنظیمات: PDF، PNG و HTML
+// ============================================================
+const H2C_URL = "https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js";
+const JSPDF_URL = "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js";
+
+function loadScriptOnce(url) {
+  return new Promise((resolve, reject) => {
+    const found = document.querySelector('script[data-src="' + url + '"]');
+    if (found && found.dataset.ok) return resolve();
+    const s = found || document.createElement("script");
+    s.dataset.src = url;
+    s.src = url;
+    s.onload = () => { s.dataset.ok = "1"; resolve(); };
+    s.onerror = () => reject(new Error("load"));
+    if (!found) document.head.appendChild(s);
+  });
+}
+
+async function reportCanvas(size) {
+  await loadScriptOnce(H2C_URL);
+  const doc = new DOMParser().parseFromString(reportHTML(size), "text/html");
+  const wrap = document.createElement("div");
+  wrap.style.cssText = "position:fixed;left:-10000px;top:0;background:#fff;width:" + (size === "A5" ? "559px" : "794px") + ";padding:28px;";
+  wrap.innerHTML = "<style>" + doc.querySelector("style").textContent + "</style>" + doc.body.innerHTML;
+  document.body.appendChild(wrap);
+  try {
+    return await html2canvas(wrap, { scale: 2, backgroundColor: "#ffffff", useCORS: true });
+  } finally {
+    wrap.remove();
+  }
+}
+
+function saveBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+async function exportPdf(size) {
+  try {
+    showToast("در حال ساختن PDF…");
+    const canvas = await reportCanvas(size);
+    await loadScriptOnce(JSPDF_URL);
+    const { jsPDF } = window.jspdf;
+    const pdf = new jsPDF({ unit: "mm", format: size === "A5" ? "a5" : "a4", orientation: "portrait" });
+    const pw = pdf.internal.pageSize.getWidth();
+    const ph = pdf.internal.pageSize.getHeight();
+    const imgH = canvas.height * (pw / canvas.width);
+    const img = canvas.toDataURL("image/png");
+    let y = 0;
+    while (y < imgH) {
+      pdf.addImage(img, "PNG", 0, -y, pw, imgH);
+      y += ph;
+      if (y < imgH) pdf.addPage();
+    }
+    pdf.save("polak-report-" + reportYM + "-" + size + ".pdf");
+    showToast("PDF ساخته شد ✅");
+  } catch (e) {
+    showToast("ساخت PDF ممکن نشد. اینترنت رو چک کن.");
+  }
+  closeBackupSafe();
+}
+
+async function exportPng() {
+  try {
+    showToast("در حال ساختن تصویر…");
+    const canvas = await reportCanvas("A4");
+    canvas.toBlob(b => { saveBlob(b, "polak-report-" + reportYM + ".png"); showToast("تصویر ساخته شد ✅"); }, "image/png");
+  } catch (e) {
+    showToast("ساخت تصویر ممکن نشد. اینترنت رو چک کن.");
+  }
+  closeBackupSafe();
+}
+
+function exportHtmlFile(size) {
+  saveBlob(new Blob([reportHTML(size)], { type: "text/html;charset=utf-8" }), "polak-report-" + reportYM + "-" + size + ".html");
+  showToast("فایل HTML ساخته شد ✅");
+  closeBackupSafe();
+}
+
+function closeBackupSafe() {
+  const o = document.getElementById("backupOverlay");
+  if (o) o.classList.remove("show");
+}
+
+document.getElementById("exPdfA4").addEventListener("click", () => exportPdf("A4"));
+document.getElementById("exPdfA5").addEventListener("click", () => exportPdf("A5"));
+document.getElementById("exPng").addEventListener("click", exportPng);
+document.getElementById("exHtml").addEventListener("click", () => exportHtmlFile("A4"));
 
 document.querySelectorAll(".nav-item").forEach(btn => {
   btn.addEventListener("click", () => showScreen(btn.dataset.go));
